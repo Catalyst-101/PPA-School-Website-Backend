@@ -23,11 +23,10 @@ router.get("/get", async (req, res) => {
 // Update miscellaneous data by ID
 router.put("/update", async (req, res) => {
     try {
-        const { phone, whatsapp, address, email, instagram, facebook, twitter } = req.body;
-
-        const updatedMiscellaneous = await Miscellaneous.updateOne(
+        const updatedMiscellaneous = await Miscellaneous.findOneAndUpdate(
             {},
-            { phone, whatsapp, address, email, instagram, facebook, twitter }, { upsert: true }
+            { $set: req.body },
+            { upsert: true }
         );
 
         res.status(200).json({

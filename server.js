@@ -6,6 +6,7 @@ require("dotenv").config();
 const contactRoutes = require("./routes/contactRoutes");
 const faqRoutes = require("./routes/faqRoutes");
 const miscellaneousRoutes = require("./routes/miscellaneousRoutes");
+const aboutRoutes = require("./routes/aboutRoutes");
 
 const app = express();
 
@@ -27,6 +28,7 @@ mongoose
 app.use("/api/contact", contactRoutes);
 app.use("/api/miscellaneous", miscellaneousRoutes);
 app.use("/api/faq", faqRoutes);
+app.use("/api/about", aboutRoutes);
 
 // Server
 const PORT = process.env.PORT || 5000;
