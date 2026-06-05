@@ -48,6 +48,18 @@ const miscellaneousSchema = new mongoose.Schema({
     address: {
         type: String,
         required: true
+    },
+
+    youtube: {
+        type: String
+    },
+
+    googleMaps: {
+        type: String
+    },
+
+    officeTimings: {
+        type: String
     }
 
 });

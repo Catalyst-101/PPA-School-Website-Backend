@@ -8,6 +8,7 @@ const faqRoutes = require("./routes/faqRoutes");
 const miscellaneousRoutes = require("./routes/miscellaneousRoutes");
 const mediaRoutes = require("./routes/mediaRoutes");
 const feeStructureRoutes = require("./routes/feeStructureRoutes");
+const transportRoutes = require("./routes/transportRoutes");
 
 const app = express();
 
@@ -35,6 +36,7 @@ app.use("/api/miscellaneous", miscellaneousRoutes);
 app.use("/api/faq", faqRoutes);
 app.use("/api/media", mediaRoutes);
 app.use("/api/fee-structures", feeStructureRoutes);
+app.use("/api/transports", transportRoutes);
 
 // Server
 const PORT = process.env.PORT || 5000;

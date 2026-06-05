@@ -1,5 +1,5 @@
 const express = require("express");
-const FeeStructure = require("../models/FeeStructure");
+const FeeStructure = require("../models/feeStructure");
 
 const router = express.Router();
 
