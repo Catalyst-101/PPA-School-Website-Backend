@@ -9,6 +9,8 @@ const miscellaneousRoutes = require("./routes/miscellaneousRoutes");
 const mediaRoutes = require("./routes/mediaRoutes");
 const feeStructureRoutes = require("./routes/feeStructureRoutes");
 const transportRoutes = require("./routes/transportRoutes");
+const adminRoutes = require("./routes/adminRoutes");
+const seedAdmins = require("./seeders/adminSeeder");
 
 const app = express();
 
@@ -25,6 +27,8 @@ mongoose
     .connect(process.env.MONGO_URI)
     .then(() => {
         console.log("MongoDB connected");
+        // Trigger auto-seeding
+        seedAdmins();
     })
     .catch((err) => {
         console.log(err);
@@ -37,10 +41,11 @@ app.use("/api/faq", faqRoutes);
 app.use("/api/media", mediaRoutes);
 app.use("/api/fee-structures", feeStructureRoutes);
 app.use("/api/transports", transportRoutes);
+app.use("/api/admin", adminRoutes);
 
 // Server
 const PORT = process.env.PORT || 5000;
 
 app.listen(PORT, () => {
     console.log(`Server started on port ${PORT}`);
-});
+});
