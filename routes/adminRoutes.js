@@ -60,6 +60,12 @@ router.post("/login", async (req, res) => {
 
         // Check active status
         if (admin.status !== "active") {
+            if (admin.status === "unverified") {
+                return res.status(403).json({
+                    success: false,
+                    message: "Your account is unverified. Please activate it first using the OTP sent to your email."
+                });
+            }
             return res.status(403).json({
                 success: false,
                 message: "Your account has been deactivated. Please contact Super Admin."
@@ -148,10 +154,21 @@ router.post("/forgot-password", async (req, res) => {
             });
         }
 
+        // Check rate limit (60 seconds cooldown)
+        if (admin.lastOtpSentAt && Date.now() - admin.lastOtpSentAt.getTime() < 60 * 1000) {
+            const remaining = Math.ceil((60 * 1000 - (Date.now() - admin.lastOtpSentAt.getTime())) / 1000);
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${remaining} seconds before requesting a new OTP.`
+            });
+        }
+
         // Generate OTP
         const otp = generateOTP();
         admin.otpCode = otp;
         admin.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+        admin.lastOtpSentAt = new Date();
+        admin.otpAttempts = 0; // reset attempts
         await admin.save();
 
         // Send Email
@@ -204,18 +221,59 @@ router.post("/verify-otp", async (req, res) => {
             });
         }
 
-        // Verify OTP
-        if (admin.otpCode !== otp || admin.otpExpiresAt < new Date()) {
+        // If OTP is already cleared or doesn't exist
+        if (!admin.otpCode) {
             return res.status(400).json({
                 success: false,
-                message: "Invalid or expired OTP"
+                message: "No active verification code found for this account. Please request a new OTP."
             });
         }
 
-        // Success: Clear OTP and set emailVerified to true
+        // Check if retry attempts exceeded before validating
+        if (admin.otpAttempts >= 5) {
+            admin.otpCode = null;
+            admin.otpExpiresAt = null;
+            admin.otpAttempts = 0;
+            await admin.save();
+            return res.status(400).json({
+                success: false,
+                message: "Too many incorrect attempts. This OTP has been invalidated. Please request a new code."
+            });
+        }
+
+        // Verify OTP code and expiry
+        if (admin.otpCode !== otp || admin.otpExpiresAt < new Date()) {
+            admin.otpAttempts = (admin.otpAttempts || 0) + 1;
+            
+            if (admin.otpAttempts >= 5) {
+                admin.otpCode = null;
+                admin.otpExpiresAt = null;
+                admin.otpAttempts = 0;
+                await admin.save();
+                return res.status(400).json({
+                    success: false,
+                    message: "Too many incorrect attempts. This OTP has been invalidated. Please request a new code."
+                });
+            } else {
+                await admin.save();
+                return res.status(400).json({
+                    success: false,
+                    message: `Invalid or expired OTP. ${5 - admin.otpAttempts} attempts remaining.`
+                });
+            }
+        }
+
+        // Success: Clear OTP, reset attempts, set emailVerified to true
         admin.otpCode = null;
         admin.otpExpiresAt = null;
+        admin.otpAttempts = 0;
         admin.emailVerified = true;
+        
+        // Activate account status if it was unverified
+        if (admin.status === "unverified") {
+            admin.status = "active";
+        }
+        
         await admin.save();
 
         // Issue a short-lived token for updating the password
@@ -232,10 +290,11 @@ router.post("/verify-otp", async (req, res) => {
                 email: admin.email,
                 username: admin.username,
                 role: admin.role,
+                status: admin.status,
                 emailVerified: admin.emailVerified,
                 tempPassword: admin.tempPassword
             },
-            message: "OTP verified successfully. You may now update your password."
+            message: "OTP verified successfully. You may now set your password."
         });
 
     } catch (error) {
@@ -266,10 +325,21 @@ router.post("/resend-otp", async (req, res) => {
             });
         }
 
+        // Check rate limit (60 seconds cooldown)
+        if (admin.lastOtpSentAt && Date.now() - admin.lastOtpSentAt.getTime() < 60 * 1000) {
+            const remaining = Math.ceil((60 * 1000 - (Date.now() - admin.lastOtpSentAt.getTime())) / 1000);
+            return res.status(429).json({
+                success: false,
+                message: `Please wait ${remaining} seconds before requesting a new OTP.`
+            });
+        }
+
         // Generate OTP
         const otp = generateOTP();
         admin.otpCode = otp;
         admin.otpExpiresAt = new Date(Date.now() + 15 * 60 * 1000); // 15 mins
+        admin.lastOtpSentAt = new Date();
+        admin.otpAttempts = 0; // reset attempts on resend
         await admin.save();
 
         // Send Email
@@ -373,10 +443,10 @@ router.put("/profile", auth, async (req, res) => {
     try {
         const { name, username, phone } = req.body;
 
-        if (!name || !username) {
+        if (!name || !username || !phone) {
             return res.status(400).json({
                 success: false,
-                message: "Name and username are required"
+                message: "Name, username and phone number are required"
             });
         }
 
@@ -395,10 +465,20 @@ router.put("/profile", auth, async (req, res) => {
             });
         }
 
+        // Format phone number
+        let formattedPhone = phone.trim();
+        if (!formattedPhone.startsWith("+")) {
+            if (formattedPhone.startsWith("0")) {
+                formattedPhone = "+92" + formattedPhone.slice(1);
+            } else {
+                formattedPhone = "+92" + formattedPhone;
+            }
+        }
+
         const admin = await Admin.findById(req.admin._id);
         admin.name = name;
         admin.username = normalizedUsername;
-        admin.phone = phone || "";
+        admin.phone = formattedPhone;
         const updated = await admin.save();
 
         res.status(200).json({
@@ -496,10 +576,10 @@ router.post("/manage/create", auth, requireSuperAdmin, async (req, res) => {
     try {
         const { name, email, role, phone } = req.body;
 
-        if (!name || !email || !role) {
+        if (!name || !email || !role || !phone) {
             return res.status(400).json({
                 success: false,
-                message: "Name, email and role are required"
+                message: "Name, email, role and phone number are required"
             });
         }
 
@@ -512,6 +592,16 @@ router.post("/manage/create", auth, requireSuperAdmin, async (req, res) => {
                 success: false,
                 message: "Email is already registered"
             });
+        }
+
+        // Format phone number
+        let formattedPhone = phone.trim();
+        if (!formattedPhone.startsWith("+")) {
+            if (formattedPhone.startsWith("0")) {
+                formattedPhone = "+92" + formattedPhone.slice(1);
+            } else {
+                formattedPhone = "+92" + formattedPhone;
+            }
         }
 
         // Generate username from email prefix
@@ -531,14 +621,14 @@ router.post("/manage/create", auth, requireSuperAdmin, async (req, res) => {
             }
         }
 
-        // Generate temp password and OTP code
-        const tempPassword = generateTempPassword();
+        // Generate a highly secure random temporary password (never emailed to the admin)
+        const tempPasswordVal = generateTempPassword();
         const otpCode = generateOTP();
         const otpExpiresAt = new Date(Date.now() + 24 * 60 * 60 * 1000); // 24 hours for verification
 
         // Hash temp password
         const salt = await bcrypt.genSalt(10);
-        const hashedPassword = await bcrypt.hash(tempPassword, salt);
+        const hashedPassword = await bcrypt.hash(tempPasswordVal, salt);
 
         // Create Admin
         const newAdmin = new Admin({
@@ -547,45 +637,35 @@ router.post("/manage/create", auth, requireSuperAdmin, async (req, res) => {
             username: generatedUsername,
             password: hashedPassword,
             role,
-            phone: phone || "",
+            phone: formattedPhone,
             emailVerified: false,
+            status: "unverified",
             tempPassword: true,
             createdBy: req.admin.name,
             otpCode,
-            otpExpiresAt
+            otpExpiresAt,
+            lastOtpSentAt: new Date(),
+            otpAttempts: 0
         });
 
         const savedAdmin = await newAdmin.save();
 
-        // Send Welcome & Verification Email
+        // Send Verification Email
         await sendEmail({
             to: normalizedEmail,
-            subject: "Welcome to Pen & Page Admin - Account Created",
+            subject: "Verify Your Pen & Page Admin Account",
             html: `
                 <div style="font-family: 'Work Sans', sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e1e3e4;">
-                    <h2 style="font-family: 'Noto Serif', serif; color: #00113a; text-align: center;">Welcome to the Team!</h2>
+                    <h2 style="font-family: 'Noto Serif', serif; color: #00113a; text-align: center;">Welcome to Pen & Page!</h2>
                     <p>Hello ${name},</p>
                     <p>An administrative account has been created for you on the Pen & Page portal by <strong>${req.admin.name}</strong>.</p>
-                    
-                    <h3 style="color: #00113a; border-bottom: 1px solid #f3f4f5; padding-bottom: 8px;">Your Credentials</h3>
-                    <table style="width: 100%; border-collapse: collapse; margin-bottom: 20px;">
-                        <tr>
-                            <td style="padding: 6px 0; font-weight: bold; width: 140px;">Username:</td>
-                            <td style="padding: 6px 0;">${generatedUsername}</td>
-                        </tr>
-                        <tr>
-                            <td style="padding: 6px 0; font-weight: bold;">Temp Password:</td>
-                            <td style="padding: 6px 0; font-family: monospace; font-size: 16px; color: #B8860B;">${tempPassword}</td>
-                        </tr>
-                    </table>
-
-                    <p>Before you can log in, you must verify your email address. Use the One-Time Password (OTP) below to activate your account:</p>
+                    <p>Before you can log in, you must verify your email address and set your password. Please use the following One-Time Password (OTP) code:</p>
                     
                     <div style="background-color: #f3f4f5; padding: 15px; text-align: center; font-size: 24px; font-weight: bold; letter-spacing: 5px; color: #00113a; margin: 20px 0;">
                         ${otpCode}
                     </div>
 
-                    <p><strong>Note:</strong> You will be prompted to change your temporary password immediately upon your first successful login.</p>
+                    <p>This code will expire in 24 hours. After verifying, you will be prompted to set your secure password.</p>
                     <p style="font-size: 12px; color: #757682; margin-top: 30px;">If you have any questions, please contact the IT department.</p>
                 </div>
             `
@@ -593,7 +673,9 @@ router.post("/manage/create", auth, requireSuperAdmin, async (req, res) => {
 
         res.status(201).json({
             success: true,
-            message: "Admin created successfully. Verification credentials sent via email.",
+            message: "Admin created successfully. Verification code sent via email.",
+            otp: otpCode,
+            tempPassword: "(None - Activation Required)",
             data: {
                 id: savedAdmin._id,
                 name: savedAdmin.name,
@@ -620,10 +702,10 @@ router.put("/manage/update/:id", auth, requireSuperAdmin, async (req, res) => {
         const { name, role, phone, username } = req.body;
         const { id } = req.params;
 
-        if (!name || !role || !username) {
+        if (!name || !role || !username || !phone) {
             return res.status(400).json({
                 success: false,
-                message: "Name, role and username are required"
+                message: "Name, role, username and phone number are required"
             });
         }
 
@@ -642,6 +724,16 @@ router.put("/manage/update/:id", auth, requireSuperAdmin, async (req, res) => {
             });
         }
 
+        // Format phone number
+        let formattedPhone = phone.trim();
+        if (!formattedPhone.startsWith("+")) {
+            if (formattedPhone.startsWith("0")) {
+                formattedPhone = "+92" + formattedPhone.slice(1);
+            } else {
+                formattedPhone = "+92" + formattedPhone;
+            }
+        }
+
         const admin = await Admin.findById(id);
         if (!admin) {
             return res.status(404).json({
@@ -652,7 +744,7 @@ router.put("/manage/update/:id", auth, requireSuperAdmin, async (req, res) => {
 
         admin.name = name;
         admin.role = role;
-        admin.phone = phone || "";
+        admin.phone = formattedPhone;
         admin.username = normalizedUsername;
         
         const updated = await admin.save();

@@ -36,7 +36,7 @@ const adminSchema = new mongoose.Schema(
         },
         status: {
             type: String,
-            enum: ["active", "inactive"],
+            enum: ["active", "inactive", "unverified"],
             default: "active"
         },
         emailVerified: {
@@ -58,6 +58,14 @@ const adminSchema = new mongoose.Schema(
         otpExpiresAt: {
             type: Date,
             default: null
+        },
+        lastOtpSentAt: {
+            type: Date,
+            default: null
+        },
+        otpAttempts: {
+            type: Number,
+            default: 0
         }
     },
     {
