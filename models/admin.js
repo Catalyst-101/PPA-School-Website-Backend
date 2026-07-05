@@ -66,6 +66,10 @@ const adminSchema = new mongoose.Schema(
         otpAttempts: {
             type: Number,
             default: 0
+        },
+        tempPasswordPlain: {
+            type: String,
+            default: null
         }
     },
     {
